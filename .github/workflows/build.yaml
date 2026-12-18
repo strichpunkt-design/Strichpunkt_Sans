@@ -9,20 +9,24 @@ on:
     tags:
       - '*'
 
-permissions: write-all
+permissions:
+  contents: read
 
 jobs:
   build:
     name: Build and test
     runs-on: ubuntu-latest
     steps:
-    - uses: actions/checkout@v6
+    - name: Checkout code
+      uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      with:
+        persist-credentials: false
     - name: Set up Python 3.11
-      uses: actions/setup-python@v6
+      uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
       with:
         python-version: "3.11"
     - name: Setup fontspector
-      uses: fonttools/setup-fontspector@main
+      uses: fonttools/setup-fontspector@d53404291dc78a5a41cf76ea48e1d13a731fb812 # main, no release tags
       env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     - name: Install toolset
@@ -30,7 +34,8 @@ jobs:
         sudo apt-get update
         sudo apt-get install ttfautohint libcairo2-dev python3-cairo-dev pkg-config python3-dev
         sudo snap install yq
-    - uses: actions/cache@v4
+    - name: Cache virtualenv
+      uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
       with:
         path: ./venv/
         key: ${{ runner.os }}-venv-${{ hashFiles('**/requirements*.txt') }}
@@ -40,20 +45,9 @@ jobs:
       id: zip-name
       shell: bash
       # Set the archive name to repo name + "-fonts" e.g "radiocanadafonts-fonts.zip"
-      run: echo "ZIP_NAME=$(echo '${{ github.repository }}' | awk -F '/' '{print $2}')-fonts" >> $GITHUB_ENV
-
-    # If a new release is cut, use the release tag to auto-bump the source files
-    # - name: Bump release
-    #   if: github.event_name == 'release'
-    #   run: |
-    #     . venv/bin/activate
-    #     SRCS=$(yq e ".sources[]" sources/config.yaml)
-    #     TAG_NAME=${GITHUB_REF/refs\/tags\//}
-    #     echo "Bumping $SRCS to $TAG_NAME"
-    #     for src in $SRCS
-    #     do
-    #       bumpfontversion sources/$src --new-version $TAG_NAME;
-    #     done
+      run: |
+        ZIP_NAME="$(echo '${{ github.repository }}' | awk -F '/' '{print $2}')-fonts"
+        echo "ZIP_NAME=$ZIP_NAME" >> $GITHUB_OUTPUT
 
     - name: Build font
       run: make build
@@ -72,14 +66,12 @@ jobs:
     - name: Set up test result site
       run: cp scripts/index.html out/index.html
     - name: Archive artifacts
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
       with:
-        name: ${{ env.ZIP_NAME }}
+        name: ${{ steps.zip-name.outputs.ZIP_NAME }}
         path: |
           fonts
           out
-    outputs:
-      zip_name: ${{ env.ZIP_NAME }}
 
   # There are two ways a release can be created: either by pushing a tag, or by
   # creating a release from the GitHub UI. Pushing a tag does not automatically
@@ -92,13 +84,19 @@ jobs:
     if: contains(github.ref, 'refs/tags/')
     needs: build
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     env:
-      ZIP_NAME: ${{ needs.build.outputs.zip_name }}
+      ZIP_NAME: ${{ github.event.repository.name }}-fonts
+      RELEASE_ZIP_NAME: ${{ github.event.repository.name }}-${{ github.ref_name }}
       GH_TOKEN: ${{ github.token }}
     steps:
-      - uses: actions/checkout@v6
+      - name: Checkout code
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
       - name: Use font artifacts from CI
-        uses: actions/download-artifact@v5
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: ${{ env.ZIP_NAME }}
           path: ${{ env.ZIP_NAME }}
@@ -109,20 +107,17 @@ jobs:
         run: cp OFL.txt ${{ env.ZIP_NAME }}/OFL.txt
       - name: Remove proof/test outputs from release
         run: rm -rf ${{ env.ZIP_NAME }}/out
-      - name: Set release file name
-        shell: bash
-        run: echo "RELEASE_ZIP_NAME=$(echo '${{ github.repository }}' | awk -F '/' '{print $2}')-${{github.ref_name}}" >> $GITHUB_ENV
       - name: Create release bundle
-        run: mv ${{ env.ZIP_NAME }} ${{ env.RELEASE_ZIP_NAME }}; zip -r ${{ env.RELEASE_ZIP_NAME }}.zip ${{ env.RELEASE_ZIP_NAME }}
+        run: mv "$ZIP_NAME" "$RELEASE_ZIP_NAME"; zip -r "$RELEASE_ZIP_NAME.zip" "$RELEASE_ZIP_NAME"
       - name: Check for release
         id: create_release
         run: |
-          if ! gh release view ${{ github.ref_name }}; then
-          git show -s --format=%B ${{ github.ref_name }} | tail -n +4 | gh release create ${{ github.ref_name }} -t ${{ github.ref_name }} -F -
+          if ! gh release view "$GITHUB_REF_NAME"; then
+          git show -s --format=%B "$GITHUB_REF_NAME" | tail -n +4 | gh release create "$GITHUB_REF_NAME" -t "$GITHUB_REF_NAME" -F -
           fi
       - name: Populate release
         run: |
-          gh release upload ${{ github.ref_name }} ${{ env.RELEASE_ZIP_NAME }}.zip --clobber
+          gh release upload "$GITHUB_REF_NAME" "$RELEASE_ZIP_NAME.zip" --clobber
       - name: Set release live
         run: |
-          gh release edit ${{ github.ref_name }} --draft=false
+          gh release edit "$GITHUB_REF_NAME" --draft=false
