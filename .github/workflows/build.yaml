@@ -72,8 +72,6 @@ jobs:
         path: |
           fonts
           out
-    outputs:
-      zip_name: ${{ steps.zip-name.outputs.ZIP_NAME }}
 
   # There are two ways a release can be created: either by pushing a tag, or by
   # creating a release from the GitHub UI. Pushing a tag does not automatically
